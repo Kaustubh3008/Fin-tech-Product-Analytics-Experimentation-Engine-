@@ -1,0 +1,92 @@
+IST observation dates from app/queries.py BOUNDS over analytics.v_observation_bounds
+2026-05-01 through 2026-10-31
+
+Latest two full weeks of Weekly Successful Payers
+SQL: SELECT week_start, weekly_successful_payers FROM analytics.v_weekly_successful_payers ORDER BY week_start DESC LIMIT 2
+week_start  weekly_successful_payers
+2026-10-19                      4175
+2026-10-12                      4002
+
+Activation and KYC across eligible signups
+SQL: SELECT sum(eligible_signups_7d)::bigint AS eligible, sum(first_successful_payers_7d)::bigint AS activated, sum(first_successful_payers_7d)/sum(eligible_signups_7d) AS activation_rate, sum(kyc_approved_users_7d)::bigint AS kyc_approved, sum(kyc_approved_users_7d)/sum(eligible_signups_7d) AS kyc_rate FROM analytics.v_activation
+ eligible  activated  activation_rate  kyc_approved  kyc_rate
+    48014      11391         0.237243         25005  0.520786
+
+Latest full week of engagement
+SQL: SELECT week_start, wau, mau_30d, stickiness_wau_mau FROM analytics.v_engagement_weekly ORDER BY week_start DESC LIMIT 1
+week_start   wau  mau_30d  stickiness_wau_mau
+2026-10-19 25356    43455              0.5835
+
+D7 retention across eligible signup days
+SQL: SELECT sum(cohort_users)::bigint AS eligible, sum(retained_users)::bigint AS retained, sum(retained_users)/sum(cohort_users) AS d7_rate FROM analytics.v_retention_daily WHERE day_number=7
+ eligible  retained  d7_rate
+    47454     11365 0.239495
+
+Payment totals across the extract
+SQL: SELECT sum(resolved_attempts)::bigint AS resolved, sum(successful_attempts)::bigint AS successes, sum(successful_attempts)/sum(resolved_attempts) AS success_rate, sum(technical_failures)::bigint AS technical, sum(user_error_failures)::bigint AS user_or_account, sum(risk_policy_failures)::bigint AS risk_policy FROM analytics.v_reliability_daily
+ resolved  successes  success_rate  technical  user_or_account  risk_policy
+   100592      96258      0.956915       2332             1786          216
+
+Experiment primary and guardrail with treatment-cohort scenario
+SQL: SELECT experiment_name, role, metric, control_value, treatment_value, treatment_n, 100*absolute_lift AS lift_pp, p_value, COALESCE(newcombe_low,ci_low)*100 AS low_pp, COALESCE(newcombe_high,ci_high)*100 AS high_pp, harm_margin*100 AS margin_pp, analysis_srm_p, decision, CASE WHEN role='primary' AND decision='SHIP' THEN treatment_n*absolute_lift END AS projected_additional FROM experiments.results WHERE role IN ('primary','guardrail') ORDER BY experiment_name, role DESC
+            experiment_name      role                      metric  control_value  treatment_value  treatment_n   lift_pp  p_value    low_pp  high_pp  margin_pp  analysis_srm_p     decision  projected_additional
+exp_retry_on_failure_prompt   primary     matching_retry_2_to_16m       0.302448         0.305446         1781  0.299883 0.847166 -2.749439 3.345060        NaN        0.271693 INCONCLUSIVE                   NaN
+exp_retry_on_failure_prompt guardrail    payment_failure_rate_16m       0.050290         0.047970         1781 -0.231966 0.861486 -2.837635 2.373704        2.0        0.271693 INCONCLUSIVE                   NaN
+exp_upi_pin_simplified_flow   primary first_payment_initiation_7d       0.516608         0.547718        10080  3.111013 0.000010  1.729603 4.490773        NaN        0.416643         SHIP            313.590065
+exp_upi_pin_simplified_flow guardrail     payment_failure_rate_7d       0.044812         0.041102        10080 -0.371058 0.225902 -0.971612 0.229496        2.0        0.416643         SHIP                   NaN
+
+KYC uplift scenario: app/queries.py KYC and app/pages/05_Recommendations.py kyc_recommendation, full date scope
+referral / ios: 983 uploads / 1,437 starts (68.40640223%); platform=69.01005628%; approvals/upload=85.04577823%; estimated additional approvals=7.377303
+
+Injected lifts from src/simulate/params.py
+PIN primary=+3.88000 pp; PIN completion=+4.00000 pp; retry difference=0.00000 pp
+
+data\exports\onboarding_funnel.csv
+          step_name  reached  previous_reached  step_dropoff_rate
+        app_install    67444               NaN                NaN
+     signup_started    58595           67444.0           0.131205
+       otp_verified    52666           58595.0           0.101186
+   signup_completed    50000           52666.0           0.050621
+        kyc_started    43356           50000.0           0.132880
+   kyc_doc_uploaded    29920           43356.0           0.309899
+      kyc_submitted    28100           29920.0           0.060829
+       kyc_approved    25692           28100.0           0.085694
+bank_account_linked    22660           25692.0           0.118013
+        upi_pin_set    14850           22660.0           0.344660
+  payment_initiated    11902           14850.0           0.198519
+    payment_success    11895           11902.0           0.000588
+
+data\exports\kyc_dropoff.csv
+       step_name  reached_applications  stalled_applications  stall_rate
+     kyc_started                 43356               13436.0    0.309899
+kyc_doc_uploaded                 29920                1820.0    0.060829
+   kyc_submitted                 28100                 147.0    0.005231
+    kyc_approved                 25692                   NaN         NaN
+    kyc_rejected                  2261                   NaN         NaN
+
+data\exports\weekly_cohort_retention.csv
+cohort_week  week_offset  cohort_users  retained_users  retention_rate
+ 2026-05-04            0          1926            1926        1.000000
+ 2026-05-04            1          1926            1638        0.850467
+ 2026-05-04            4          1926            1371        0.711838
+
+data\exports\reliability_excess_failures.csv
+segment_type segment_key  resolved_attempts  observed_failures  observed_failure_rate  platform_median_daily_failure_rate  eligible_baseline_days  expected_failures_at_median  estimated_excess_failures
+   bank_hour bank_e / 21                786                 65               0.082697                            0.044248                     161                    34.778761                  30.221239
+
+data\exports\reliability_pattern_checks.csv
+                                           pattern                  status  odds_ratio  or_ci_low  or_ci_high       holm_p
+                    bank_e peak outage interaction               RECOVERED    3.108909   2.141984    4.512321 2.168176e-08
+                  bank_b off-peak outage vs bank_a          DIRECTION ONLY    1.209923   0.930232    1.573709 2.385561e-01
+                  bank_c off-peak outage vs bank_a               RECOVERED    1.424893   1.092377    1.858625 3.604449e-02
+                  bank_d off-peak outage vs bank_a               RECOVERED    1.712784   1.316156    2.228937 3.735443e-04
+                  bank_e off-peak outage vs bank_a               RECOVERED    2.489418   1.759085    3.522970 2.109063e-06
+                                peak-hour timeouts               RECOVERED    1.753865   1.566343    1.963838 2.285274e-21
+             low-tier vs mid-tier Android timeouts               RECOVERED    1.827458   1.612875    2.070591 3.059838e-20
+           Android 11/12 vs newer Android timeouts               RECOVERED    1.273248   1.103089    1.469654 4.826607e-03
+                            qr vs contact timeouts          DIRECTION ONLY    1.177454   1.019809    1.359468 7.775462e-02
+                        upi_id vs contact timeouts          DIRECTION ONLY    1.152168   0.964094    1.376931 2.385561e-01
+                        intent vs contact timeouts               RECOVERED    1.424788   1.217453    1.667432 7.162300e-05
+       overall failure rate within scenario target RECOVERED (DESCRIPTIVE)         NaN        NaN         NaN          NaN
+non-timeout failure median latency exceeds success RECOVERED (DESCRIPTIVE)         NaN        NaN         NaN          NaN
+     timeout median latency exceeds other failures RECOVERED (DESCRIPTIVE)         NaN        NaN         NaN          NaN

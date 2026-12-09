@@ -1,0 +1,237 @@
+PostgreSQL 16.15 on x86_64-pc-linux-musl, compiled by gcc (Alpine 15.2.0) 15.2.0, 64-bit
+Clean-state check: no raw, analytics, or experiments schemas; no data directory.
+
+> python run_pipeline.py --stage views
+
+=== views ===
+Pipeline failed at views: relation "raw.events" does not exist
+LINE 14:     FROM raw.events
+                  ^
+
+Traceback (most recent call last):
+  File "<audit-worktree>\run_pipeline.py", line 56, in <module>
+    main()
+  File "<audit-worktree>\run_pipeline.py", line 45, in main
+    build_views()
+  File "<audit-worktree>\run_pipeline.py", line 28, in build_views
+    cursor.execute(script.read_text(encoding="utf-8"))
+psycopg2.errors.UndefinedTable: relation "raw.events" does not exist
+LINE 14:     FROM raw.events
+                  ^
+
+Fail-fast check: views stage exited nonzero with missing raw tables.
+
+> python run_pipeline.py
+
+=== simulate ===
+Synthetic data written to data\raw with seed 42
+users.csv: 50,000 rows
+devices.csv: 50,000 rows
+events.csv: 1,849,878 rows
+transactions.csv: 108,543 rows
+kyc_applications.csv: 43,356 rows
+experiment_assignments.csv: 24,365 rows
+Elapsed: 156.05 seconds
+Completed simulate
+
+=== load ===
+Committed raw-schema load and reconciliation
+Table | CSV rows | PostgreSQL rows | Date/timestamp column | Minimum | Maximum
+users | 50,000 | 50,000 | signup_date | 2026-04-30 | 2026-10-31
+devices | 50,000 | 50,000 | n/a | n/a | n/a
+transactions | 108,543 | 108,543 | txn_ts | 2026-05-03T13:24:53+00:00 | 2026-10-31T18:29:13+00:00
+kyc_applications | 43,356 | 43,356 | submitted_ts | 2026-05-01T11:39:00+00:00 | 2026-10-31T18:28:04+00:00
+experiment_assignments | 24,365 | 24,365 | assigned_ts | 2026-05-02T09:57:04+00:00 | 2026-10-31T18:26:57+00:00
+events | 1,849,878 | 1,849,878 | event_ts | 2026-04-30T18:30:31+00:00 | 2026-10-31T18:29:57+00:00
+Orphaned foreign keys: 0 across 7 constraints
+Orphaned or wrong-owner event txn_id references: 0
+Orphaned or wrong-owner event kyc_id references: 0
+ANALYZE completed for 6 tables
+Elapsed: 125.33 seconds
+Completed load
+
+=== views ===
+Applied sql/02_metrics_definitions.sql
+Applied sql/04_reliability.sql
+Completed views
+
+=== sql ===
+
+data\exports\onboarding_funnel.csv (180 rows)
+segment_scope  acquisition_channel  device_os  stage_no        step_name  reached  previous_reached  dropoff_count  step_conversion_rate  step_dropoff_rate  install_conversion_rate
+      overall                                         1      app_install    67444                                                                                           1.000000
+      overall                                         2   signup_started    58595           67444.0         8849.0              0.868795           0.131205                 0.868795
+      overall                                         3     otp_verified    52666           58595.0         5929.0              0.898814           0.101186                 0.780885
+      overall                                         4 signup_completed    50000           52666.0         2666.0              0.949379           0.050621                 0.741356
+      overall                                         5      kyc_started    43356           50000.0         6644.0              0.867120           0.132880                 0.642844
+
+data\exports\weekly_cohort_retention.csv (325 rows)
+cohort_week activity_week  week_offset  cohort_users  retained_users  retention_rate
+ 2026-05-04    2026-05-04            0          1926            1926        1.000000
+ 2026-05-04    2026-05-11            1          1926            1638        0.850467
+ 2026-05-04    2026-05-18            2          1926            1502        0.779855
+ 2026-05-04    2026-05-25            3          1926            1368        0.710280
+ 2026-05-04    2026-06-01            4          1926            1371        0.711838
+
+data\exports\kyc_dropoff.csv (5 rows)
+ stage_no        step_name  reached_applications  reached_users  next_step_applications  stalled_applications  stall_rate  median_hours_from_previous_step
+        1      kyc_started                 43356          43356                 29920.0               13436.0    0.309899                                 
+        2 kyc_doc_uploaded                 29920          29920                 28100.0                1820.0    0.060829                          18.0000
+        3    kyc_submitted                 28100          28100                 27953.0                 147.0    0.005231                           1.7667
+        4     kyc_approved                 25692          25692                                                                                    23.9833
+        5     kyc_rejected                  2261           2261                                                                                    24.2667
+
+data\exports\kyc_rejection_reasons.csv (3 rows)
+   rejection_reason  rejected_applications  reason_rank  share_of_rejections
+document_unreadable                   1075            1             0.475453
+   details_mismatch                    900            2             0.398054
+   document_expired                    286            3             0.126493
+
+data\exports\payment_funnel.csv (3 rows)
+ stage_no          step_name  reached  previous_reached  dropoff_count  step_conversion_rate  step_dropoff_rate  initiation_conversion_rate
+        1  payment_initiated   101006                                                                                              1.000000
+        2 payment_authorized    97209          101006.0         3797.0              0.962408           0.037592                    0.962408
+        3    payment_success    96258           97209.0          951.0              0.990217           0.009783                    0.952993
+
+data\exports\payment_failure_reasons.csv (7 rows)
+    failure_reason  failed_attempts  before_authorization  after_authorization  share_of_failures
+           timeout             1266                   743                  523           0.292109
+insufficient_funds              878                   878                    0           0.202584
+  bank_server_down              646                   392                  254           0.149054
+     wrong_upi_pin              583                   583                    0           0.134518
+     network_error              420                   246                  174           0.096908
+
+data\exports\payment_retry_recovery.csv (1 rows)
+ eligible_failures  users_with_eligible_failure  users_who_retried_10m  users_who_retried_and_succeeded_10m  share_users_retried_and_succeeded_10m
+              4334                         3497                    628                                  519                               0.148413
+
+data\exports\time_to_convert.csv (24 rows)
+signup_week  eligible_signups  converters  p25_hours  p50_hours  p75_hours  p95_hours  trailing_4_week_mean_of_medians_hours  median_weeks_in_window
+ 2026-05-04              1926         442    92.8543   111.1168   127.6793   152.8686                               111.1168                       1
+ 2026-05-11              1913         470    90.7835   107.5252   124.8169   147.1001                               109.3210                       2
+ 2026-05-18              1860         452    92.4377   108.9419   126.5294   151.9253                               109.1946                       3
+ 2026-05-25              1935         422    88.5918   106.3918   125.0293   146.7494                               108.4939                       4
+ 2026-06-01              1894         451    90.3168   108.0000   127.0834   155.8419                               107.7147                       4
+
+data\exports\first_last_event.csv (50,000 rows)
+                             user_id first_event_name         first_event_ts last_event_name              last_event_ts  identified_events  observed_span_days
+0001ec44-841c-4972-b7ab-ff329b93b7c5 signup_completed 2026-07-09 22:14:36+00        app_open     2026-10-31 11:55:52+00                 19            113.5703
+0002f260-396f-41ef-a257-1c2b54ee53d2 signup_completed 2026-05-10 15:31:29+00        app_open     2026-10-13 08:39:54+00                106            155.7142
+000449a0-71b8-42d1-bde6-ad416d842331 signup_completed 2026-09-17 16:33:30+00  contact_search     2026-10-31 04:48:33+00                 16             43.5105
+0005499e-eef0-44a6-803e-198c0a327df4 signup_completed 2026-07-17 20:19:12+00 payment_success 2026-10-31 00:16:41.612+00                 71            105.1649
+00066949-7197-4671-87cb-ba69835ada9c signup_completed 2026-06-08 14:22:50+00  contact_search     2026-09-26 19:41:02+00                 20            110.2210
+
+data\exports\weekly_cohort_retention_matrix.csv (25 cohorts)
+             week_0    week_1    week_2    week_3    week_4
+cohort_week                                                
+2026-05-04      1.0  0.850467  0.779855  0.710280  0.711838
+2026-05-11      1.0  0.852065  0.759540  0.742290  0.710403
+2026-05-18      1.0  0.848925  0.781183  0.738172  0.691398
+2026-05-25      1.0  0.870801  0.789664  0.756072  0.697674
+2026-06-01      1.0  0.852165  0.772439  0.744456  0.708025
+Completed sql
+
+=== experiments ===
+
+exp_upi_pin_simplified_flow | SHIP | Positive primary result and guardrail CI excludes the harm margin
+Assigned control/treatment: 10,402/10,466 | chi2=0.196281, SRM p=0.657739
+Mature control/treatment: 9,965/10,080 | chi2=0.659766, SRM p=0.416643
+                      metric      role  control_value  treatment_value  absolute_lift  relative_lift        p_value   holm_p_value         ci_low       ci_high  newcombe_low  newcombe_high
+ first_payment_initiation_7d   primary    0.516608128      0.547718254   0.0311101255   0.0602199691  1.0161759e-05                  0.0173016515  0.0449185995  0.0172960291   0.0449077344
+           pin_completion_7d secondary    0.642950326      0.676587302   0.0336369754   0.0523166006 5.00597644e-07 1.00119529e-06   0.0205264163  0.0467475346   0.020521023    0.046738266
+payment_attempts_per_user_7d secondary    0.869844456      0.919246032   0.0494015762   0.0567935748 0.000593076249 0.000593076249   0.0210842288  0.0776488668                             
+     payment_failure_rate_7d guardrail   0.0448124132     0.0411018328 -0.00371058038  -0.0828025121    0.225902004                -0.00971611904 0.00229495828                             
+Planned minimum per arm: 2,596 | Positive post-hoc MDE: 1.976040%
+
+exp_retry_on_failure_prompt | INCONCLUSIVE | Primary benefit or guardrail safety was not established
+Assigned control/treatment: 1,716/1,781 | chi2=1.20818, SRM p=0.271693
+Mature control/treatment: 1,716/1,781 | chi2=1.20818, SRM p=0.271693
+                            metric      role  control_value  treatment_value  absolute_lift  relative_lift     p_value  holm_p_value        ci_low      ci_high  newcombe_low  newcombe_high
+           matching_retry_2_to_16m   primary    0.302447552      0.305446378  0.00299882599  0.00991519345 0.847165755               -0.0274949954 0.0334926474 -0.0274943917   0.0334506014
+successful_matching_retry_2_to_16m secondary    0.268065268      0.274003369  0.00593810083   0.0221516979 0.692910137             1 -0.0235287363  0.035404938  -0.023540064   0.0353632192
+     payment_attempts_per_user_16m secondary    0.302447552      0.305446378  0.00299882599  0.00991519345 0.847211567             1 -0.0267823873 0.0336596949                             
+          payment_failure_rate_16m guardrail   0.0502901354     0.0479704797 -0.00231965569  -0.0461254613  0.86148613               -0.0283763465 0.0237370351                             
+Planned minimum per arm: 2,168 | Positive post-hoc MDE: 4.434986%
+
+Saved 8 results to experiments.results and data\exports\experiment_results.csv
+Completed experiments
+
+=== reliability ===
+Resolved payments: 100,592 | failures: 4,334 (4.3085%) | minimum segment support: 200
+reliability_segments.csv | 195 rows
+reliability_failure_mix.csv | 1,365 rows
+reliability_odds_ratios.csv | 46 rows
+reliability_daily_baseline.csv | 181 rows
+reliability_excess_failures.csv | 1 rows
+reliability_pattern_checks.csv | 14 rows
+
+Excess-failures estimate
+segment_type segment_key  resolved_attempts  observed_failures  observed_failure_rate  platform_median_daily_failure_rate  eligible_baseline_days  expected_failures_at_median  estimated_excess_failures
+   bank_hour bank_e / 21                786                 65              0.0826972                           0.0442478                     161                      34.7788                    30.2212
+
+Adjusted odds ratios with strongest statistical support
+                  term  odds_ratio  or_ci_low  or_ci_high      holm_p
+device_tier:low vs mid     1.19647    1.11557     1.28323 2.35143e-05
+         bank_e_x_peak     1.61655    1.33821     1.95279 2.83589e-05
+     hour_ist:11 vs 12    0.714819   0.593213    0.861353   0.0183764
+      hour_ist:8 vs 12    0.718843   0.577749    0.894393    0.131811
+     hour_ist:17 vs 12     0.76412   0.636938    0.916697    0.158556
+
+Simulator pattern checks
+                                           pattern                  status  odds_ratio  or_ci_low  or_ci_high      holm_p  observed_value  reference_value
+                    bank_e peak outage interaction               RECOVERED     3.10891    2.14198     4.51232 2.16818e-08                                 
+                  bank_b off-peak outage vs bank_a          DIRECTION ONLY     1.20992   0.930232     1.57371    0.238556                                 
+                  bank_c off-peak outage vs bank_a               RECOVERED     1.42489    1.09238     1.85862   0.0360445                                 
+                  bank_d off-peak outage vs bank_a               RECOVERED     1.71278    1.31616     2.22894 0.000373544                                 
+                  bank_e off-peak outage vs bank_a               RECOVERED     2.48942    1.75908     3.52297 2.10906e-06                                 
+                                peak-hour timeouts               RECOVERED     1.75387    1.56634     1.96384 2.28527e-21                                 
+             low-tier vs mid-tier Android timeouts               RECOVERED     1.82746    1.61287     2.07059 3.05984e-20                                 
+           Android 11/12 vs newer Android timeouts               RECOVERED     1.27325    1.10309     1.46965  0.00482661                                 
+                            qr vs contact timeouts          DIRECTION ONLY     1.17745    1.01981     1.35947   0.0777546                                 
+                        upi_id vs contact timeouts          DIRECTION ONLY     1.15217   0.964094     1.37693    0.238556                                 
+                        intent vs contact timeouts               RECOVERED     1.42479    1.21745     1.66743  7.1623e-05                                 
+       overall failure rate within scenario target RECOVERED (DESCRIPTIVE)                                                      0.0430849                 
+non-timeout failure median latency exceeds success RECOVERED (DESCRIPTIVE)                                                           1114              529
+     timeout median latency exceeds other failures RECOVERED (DESCRIPTIVE)                                                           3558             1114
+Completed reliability
+
+=== exports ===
+dim_date.csv: 365 rows | 30,301 bytes
+dim_user.csv: 50,000 rows | 4,446,079 bytes
+dim_bank.csv: 6 rows | 128 bytes
+dim_device.csv: 50,000 rows | 3,172,994 bytes
+dim_channel.csv: 5 rows | 118 bytes
+fact_transactions.csv: 108,543 rows | 13,155,715 bytes
+fact_events_daily.csv: 861,498 rows | 21,347,710 bytes
+fact_signup_outcomes.csv: 50,000 rows | 1,138,972 bytes
+experiment_results.csv: 8 rows | 4,913 bytes
+onboarding_funnel.csv: 180 rows | 15,391 bytes
+kyc_dropoff.csv: 5 rows | 376 bytes
+kyc_rejection_reasons.csv: 3 rows | 171 bytes
+payment_funnel.csv: 3 rows | 291 bytes
+weekly_cohort_retention.csv: 325 rows | 17,012 bytes
+Total: 43,330,171 bytes
+Completed exports
+
+Pipeline finished.
+
+> python -m pytest -q -s
+A/A: 2,000 simulations, false positive rate=4.900%, KS D=0.03751
+.Injected-effect test: true=3.8800 pp, observed=3.5675 pp, Wald=[2.8766, 4.2584] pp, Newcombe=[2.8764, 4.2581] pp
+.................
+18 passed in 105.75s (0:01:45)
+
+> python audit_smoke.py
+2026-11-30 13:55:24.669 WARNING streamlit.runtime.scriptrunner_utils.script_run_context: Thread 'MainThread': missing ScriptRunContext! This warning can be ignored when running in bare mode.
+2026-11-30 13:55:38.316 Thread 'MainThread': missing ScriptRunContext! This warning can be ignored when running in bare mode.
+2026-11-30 13:55:41.245 Thread 'MainThread': missing ScriptRunContext! This warning can be ignored when running in bare mode.
+2026-11-30 13:55:44.553 Thread 'MainThread': missing ScriptRunContext! This warning can be ignored when running in bare mode.
+2026-11-30 13:55:50.673 Thread 'MainThread': missing ScriptRunContext! This warning can be ignored when running in bare mode.
+2026-11-30 13:55:51.843 Thread 'MainThread': missing ScriptRunContext! This warning can be ignored when running in bare mode.
+AppTest PASS Home.py: 4 cards, 1 charts, 0 tables
+AppTest PASS 01_Funnel_and_KYC.py: 2 cards, 2 charts, 1 tables
+AppTest PASS 02_Retention.py: 0 cards, 1 charts, 0 tables
+AppTest PASS 03_Payment_Reliability.py: 4 cards, 7 charts, 0 tables
+AppTest PASS 04_Experiments.py: 0 cards, 1 charts, 1 tables
+AppTest PASS 05_Recommendations.py: 0 cards, 0 charts, 0 tables
+Clean-state run, full pytest suite, and Streamlit page checks passed.

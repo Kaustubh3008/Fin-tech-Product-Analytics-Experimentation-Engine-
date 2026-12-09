@@ -1,0 +1,236 @@
+// Paste this complete DAX query into Power BI Desktop's DAX Query View.
+DEFINE
+    MEASURE 'fact_transactions'[Resolved Payments] =
+        COALESCE (
+            CALCULATE (
+                COUNTROWS ( 'fact_transactions' ),
+                KEEPFILTERS ( 'fact_transactions'[transaction_type] <> "topup" ),
+                KEEPFILTERS ( 'fact_transactions'[status] IN { "success", "failed" } )
+            ),
+            0
+        )
+
+    MEASURE 'fact_transactions'[Successful Payments] =
+        COALESCE (
+            CALCULATE (
+                COUNTROWS ( 'fact_transactions' ),
+                KEEPFILTERS ( 'fact_transactions'[transaction_type] <> "topup" ),
+                KEEPFILTERS ( 'fact_transactions'[status] = "success" )
+            ),
+            0
+        )
+
+    MEASURE 'fact_transactions'[Failed Payments] =
+        COALESCE (
+            CALCULATE (
+                COUNTROWS ( 'fact_transactions' ),
+                KEEPFILTERS ( 'fact_transactions'[transaction_type] <> "topup" ),
+                KEEPFILTERS ( 'fact_transactions'[status] = "failed" )
+            ),
+            0
+        )
+
+    MEASURE 'fact_transactions'[Payment Success Rate] =
+        DIVIDE ( [Successful Payments], [Resolved Payments] )
+
+    MEASURE 'fact_transactions'[Payment Failure Rate] =
+        DIVIDE ( [Failed Payments], [Resolved Payments] )
+
+    MEASURE 'fact_transactions'[Failure Reason Share] =
+        DIVIDE (
+            [Failed Payments],
+            CALCULATE ( [Failed Payments], REMOVEFILTERS ( 'fact_transactions'[failure_reason] ) )
+        )
+
+    // Interpolate over transaction-level latency in the current slice.
+    MEASURE 'fact_transactions'[Payment Latency p95 ms] =
+        VAR EligibleRows =
+            FILTER (
+                'fact_transactions',
+                'fact_transactions'[transaction_type] <> "topup"
+                    && 'fact_transactions'[status] IN { "success", "failed" }
+                    && NOT ISBLANK ( 'fact_transactions'[latency_ms] )
+            )
+        RETURN
+            IF (
+                NOT ISEMPTY ( EligibleRows ),
+                PERCENTILEX.INC ( EligibleRows, 'fact_transactions'[latency_ms], 0.95 )
+            )
+
+    MEASURE 'fact_events_daily'[Successful Payers in Context] =
+        COALESCE (
+            CALCULATE (
+                DISTINCTCOUNT ( 'fact_events_daily'[user_key] ),
+                KEEPFILTERS ( 'fact_events_daily'[payment_success_count] > 0 )
+            ),
+            0
+        )
+
+    // Pick the latest complete Monday-Sunday week fully visible in the current date context.
+    MEASURE 'dim_date'[Latest Visible Complete Week] =
+        VAR WeekRows =
+            ADDCOLUMNS (
+                VALUES ( 'dim_date'[week_start] ),
+                "@VisibleCompleteDays",
+                    CALCULATE (
+                        COUNTROWS ( 'dim_date' ),
+                        KEEPFILTERS ( 'dim_date'[is_complete_week] = 1 )
+                    )
+            )
+        RETURN
+            MAXX ( FILTER ( WeekRows, [@VisibleCompleteDays] = 7 ), 'dim_date'[week_start] )
+
+    MEASURE 'fact_events_daily'[Weekly Successful Payers] =
+        VAR WeekAnchor = [Latest Visible Complete Week]
+        RETURN
+            IF (
+                NOT ISBLANK ( WeekAnchor ),
+                CALCULATE (
+                    [Successful Payers in Context],
+                    REMOVEFILTERS ( 'dim_date' ),
+                    'dim_date'[week_start] = WeekAnchor
+                )
+            )
+
+    // Average four distinct-count results, with one result for each consecutive week.
+    MEASURE 'fact_events_daily'[Weekly Successful Payers Rolling 4W] =
+        VAR WeekAnchor = [Latest Visible Complete Week]
+        RETURN
+            IF (
+                NOT ISBLANK ( WeekAnchor ),
+                VAR FirstWeek = WeekAnchor - 21
+                VAR WindowWeeks =
+                    CALCULATETABLE (
+                        VALUES ( 'dim_date'[week_start] ),
+                        REMOVEFILTERS ( 'dim_date' ),
+                        'dim_date'[is_complete_week] = 1,
+                        'dim_date'[week_start] >= FirstWeek && 'dim_date'[week_start] <= WeekAnchor
+                    )
+                RETURN
+                    IF (
+                        COUNTROWS ( WindowWeeks ) = 4,
+                        AVERAGEX (
+                            WindowWeeks,
+                            VAR CurrentWeek = 'dim_date'[week_start]
+                            RETURN
+                                CALCULATE (
+                                    [Successful Payers in Context],
+                                    REMOVEFILTERS ( 'dim_date' ),
+                                    'dim_date'[week_start] = CurrentWeek
+                                )
+                        )
+                    )
+            )
+
+    MEASURE 'fact_signup_outcomes'[Activation Rate] =
+        DIVIDE (
+            SUM ( 'fact_signup_outcomes'[activated_7d] ),
+            SUM ( 'fact_signup_outcomes'[eligible_activation_7d] )
+        )
+
+    MEASURE 'fact_signup_outcomes'[D7 Retention] =
+        DIVIDE (
+            SUM ( 'fact_signup_outcomes'[retained_d7] ),
+            SUM ( 'fact_signup_outcomes'[eligible_d7] )
+        )
+
+    MEASURE 'dim_date'[Latest Visible Complete Month] =
+        VAR MonthRows =
+            ADDCOLUMNS (
+                VALUES ( 'dim_date'[month_start] ),
+                "@VisibleCompleteDays",
+                    CALCULATE (
+                        COUNTROWS ( 'dim_date' ),
+                        KEEPFILTERS ( 'dim_date'[is_complete_month] = 1 )
+                    )
+            )
+        RETURN
+            MAXX (
+                FILTER (
+                    MonthRows,
+                    [@VisibleCompleteDays] = DAY ( EOMONTH ( 'dim_date'[month_start], 0 ) )
+                ),
+                'dim_date'[month_start]
+            )
+
+    // Current complete calendar month minus its previous complete calendar month.
+    MEASURE 'fact_transactions'[Payment Success Rate MoM Delta] =
+        VAR MonthAnchor = [Latest Visible Complete Month]
+        RETURN
+            IF (
+                NOT ISBLANK ( MonthAnchor ),
+                VAR PriorMonthStart = EDATE ( MonthAnchor, -1 )
+                VAR CurrentRate =
+                    CALCULATE (
+                        [Payment Success Rate],
+                        REMOVEFILTERS ( 'dim_date' ),
+                        'dim_date'[month_start] = MonthAnchor,
+                        'dim_date'[is_complete_month] = 1
+                    )
+                VAR PriorRate =
+                    CALCULATE (
+                        [Payment Success Rate],
+                        REMOVEFILTERS ( 'dim_date' ),
+                        'dim_date'[month_start] = PriorMonthStart,
+                        'dim_date'[is_complete_month] = 1
+                    )
+                RETURN
+                    IF (
+                        NOT ISBLANK ( CurrentRate ) && NOT ISBLANK ( PriorRate ),
+                        CurrentRate - PriorRate
+                    )
+            )
+
+    MEASURE 'onboarding_funnel'[Onboarding Step Conversion] =
+        DIVIDE (
+            SUM ( 'onboarding_funnel'[reached] ),
+            SUM ( 'onboarding_funnel'[previous_reached] )
+        )
+
+    MEASURE 'weekly_cohort_retention'[Weekly Cohort Retention] =
+        DIVIDE (
+            SUM ( 'weekly_cohort_retention'[retained_users] ),
+            SUM ( 'weekly_cohort_retention'[cohort_users] )
+        )
+
+    MEASURE 'experiment_results'[Experiment Lift pp] =
+        100 *
+            CALCULATE (
+                SELECTEDVALUE ( 'experiment_results'[absolute_lift] ),
+                KEEPFILTERS ( 'experiment_results'[role] = "primary" ),
+                KEEPFILTERS ( 'experiment_results'[metric_unit] = "rate" )
+            )
+
+    MEASURE 'experiment_results'[Experiment CI Lower pp] =
+        100 *
+            CALCULATE (
+                COALESCE (
+                    SELECTEDVALUE ( 'experiment_results'[newcombe_low] ),
+                    SELECTEDVALUE ( 'experiment_results'[ci_low] )
+                ),
+                KEEPFILTERS ( 'experiment_results'[role] = "primary" ),
+                KEEPFILTERS ( 'experiment_results'[metric_unit] = "rate" )
+            )
+
+    MEASURE 'experiment_results'[Experiment CI Upper pp] =
+        100 *
+            CALCULATE (
+                COALESCE (
+                    SELECTEDVALUE ( 'experiment_results'[newcombe_high] ),
+                    SELECTEDVALUE ( 'experiment_results'[ci_high] )
+                ),
+                KEEPFILTERS ( 'experiment_results'[role] = "primary" ),
+                KEEPFILTERS ( 'experiment_results'[metric_unit] = "rate" )
+            )
+
+EVALUATE
+    ROW (
+        "Weekly Successful Payers", [Weekly Successful Payers],
+        "Weekly Successful Payers Rolling 4W", [Weekly Successful Payers Rolling 4W],
+        "Payment Success Rate", [Payment Success Rate],
+        "Payment Failure Rate", [Payment Failure Rate],
+        "Payment Latency p95 ms", [Payment Latency p95 ms],
+        "D7 Retention", [D7 Retention],
+        "Activation Rate", [Activation Rate],
+        "Payment Success Rate MoM Delta", [Payment Success Rate MoM Delta]
+    )
